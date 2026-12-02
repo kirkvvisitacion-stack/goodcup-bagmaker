@@ -8,16 +8,33 @@ const MUX_URL = "https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/+esm";
 export const W = 1080, H = 1350, FPS = 30, SECONDS = 8, FRAMES = FPS * SECONDS;
 const BG = 0xF4F3EF;   // the studio ground of the stills (244, 243, 239)
 
-async function scene(glbBytes) {
+// soft studio light like the Blender stills: a large even dome, a broad key from the front left and a fill from the right, no hard panels
+function studioEnv(THREE, o) {
+  const sc = new THREE.Scene(), geo = new THREE.SphereGeometry(10, 64, 32), col = [], pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) { const y = pos.getY(i) / 10, v = y > 0 ? o.top - (o.top - o.mid) * (1 - y) : o.mid - (o.mid - o.low) * Math.min(1, -y * 2); col.push(v, v, v); }
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+  sc.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+  const box = (w, h, x, y, z, k) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(k, k, k), side: THREE.DoubleSide })); m.position.set(x, y, z); m.lookAt(0, 0.5, 0); sc.add(m); };
+  box(9, 9, -5, 4, 6, o.key); box(9, 9, 7, 2, 2, o.fill);
+  return sc;
+}
+// look K (2 Dec 2026): front crinkle 0.69 vs 0.73 on the Blender front still, paper 224 vs 223 (lower front panel, fixed crop)
+export const LOOK = { env: "studio", top: 1.0, mid: 0.88, low: 0.6, key: 1.4, fill: 0.8, blur: 0.6, exposure: 1.13, spec: 0.1, cc: 0.15, rough: 0.9 };
+
+async function scene(glbBytes, look = LOOK) {
   const THREE = await import(THREE_URL), { GLTFLoader } = await import(GLTF_URL), { RoomEnvironment } = await import(ROOM_URL);
   const canvas = document.createElement("canvas"); canvas.width = W; canvas.height = H;
   const r = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true, alpha: false });
   r.setPixelRatio(1); r.setSize(W, H, false); r.outputColorSpace = THREE.SRGBColorSpace;
-  r.toneMapping = THREE.NeutralToneMapping; r.toneMappingExposure = 1; r.setClearColor(BG, 1);
+  r.toneMapping = THREE.NeutralToneMapping; r.toneMappingExposure = look.exposure; r.setClearColor(BG, 1);
   const sc = new THREE.Scene(); sc.background = new THREE.Color(BG);
-  const pm = new THREE.PMREMGenerator(r); sc.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+  const pm = new THREE.PMREMGenerator(r); sc.environment = pm.fromScene(look.env === "room" ? new RoomEnvironment() : studioEnv(THREE, look), look.blur).texture;
   const buf = glbBytes.buffer.slice(glbBytes.byteOffset, glbBytes.byteOffset + glbBytes.byteLength);
-  const gltf = await new Promise((ok, no) => new GLTFLoader().parse(buf, "", ok, no));
+  let gltf; try { gltf = await new Promise((ok, no) => new GLTFLoader().parse(buf, "", ok, no)); } catch (e) { pm.dispose(); r.dispose(); r.forceContextLoss(); throw e; }
+  // paper sheen: a lower, broader shine so the bag's small crinkles read as softly as in the Blender stills
+  const mats = new Set(); gltf.scene.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) mats.add(m); });   // each material once, even when meshes share it
+  for (const m of mats) { if ("specularIntensity" in m) m.specularIntensity *= look.spec; if ("clearcoat" in m) m.clearcoat *= look.cc;
+    if (m.roughness != null && !m.roughnessMap) m.roughness = Math.max(m.roughness, look.rough); m.needsUpdate = true; }
   const pivot = new THREE.Group(), model = gltf.scene; pivot.add(model); sc.add(pivot);
   const box = new THREE.Box3().setFromObject(model), size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
   model.position.set(-c.x, -box.min.y, -c.z);   // stand the bag on the floor, turning about its own centre
@@ -33,7 +50,10 @@ async function scene(glbBytes) {
   const el = THREE.MathUtils.degToRad(9), ty = size.y * 0.47;
   cam.position.set(0, ty + Math.sin(el) * dist, Math.cos(el) * dist); cam.lookAt(0, ty, 0);
   const draw = i => { pivot.rotation.y = (i / FRAMES) * Math.PI * 2; r.render(sc, cam); };
-  const dispose = () => { r.dispose(); pm.dispose(); st.dispose(); };
+  const dispose = () => {
+    sc.traverse(o => { if (o.geometry) o.geometry.dispose(); for (const m of [].concat(o.material || [])) { for (const k in m) if (m[k] && m[k].isTexture) m[k].dispose(); m.dispose(); } });
+    if (sc.environment) sc.environment.dispose(); pm.dispose(); st.dispose(); r.dispose(); r.forceContextLoss();
+  };
   return { canvas, draw, dispose };
 }
 
@@ -51,36 +71,54 @@ async function viaWebCodecs(S, cfg, onProgress) {
   const target = new ArrayBufferTarget(), mux = new Muxer({ target, video: { codec: "avc", width: W, height: H, frameRate: FPS }, fastStart: "in-memory" });
   let err = null; const enc = new VideoEncoder({ output: (chunk, meta) => mux.addVideoChunk(chunk, meta), error: e => { err = e; } });
   enc.configure(cfg);
+  try {
   for (let i = 0; i < FRAMES; i++) {
     if (err) throw err;
     S.draw(i); const f = new VideoFrame(S.canvas, { timestamp: Math.round(i * 1e6 / FPS), duration: Math.round(1e6 / FPS) });
-    enc.encode(f, { keyFrame: i % FPS === 0 }); f.close();
+    try { enc.encode(f, { keyFrame: i % FPS === 0 }); } finally { f.close(); }
     if (enc.encodeQueueSize > 8) await new Promise(res => { const t = () => enc.encodeQueueSize > 2 ? setTimeout(t, 5) : res(); t(); });
     if (i % 6 === 0) { onProgress(i / FRAMES); await new Promise(res => setTimeout(res, 0)); }
   }
-  await enc.flush(); enc.close(); if (err) throw err; mux.finalize();
+  await enc.flush();
+  } finally { if (enc.state !== "closed") enc.close(); }
+  if (err) throw err; mux.finalize();
   return { bytes: new Uint8Array(target.buffer), ext: "mp4", mime: "video/mp4" };
 }
 
 async function viaRecorder(S, onProgress) {
   const mime = ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm"].find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m));
   if (!mime) throw new Error("this browser cannot record video");
-  const stream = S.canvas.captureStream(0), track = stream.getVideoTracks()[0], rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 12e6 }), parts = [];
+  const probe = S.canvas.captureStream(0), manual = typeof probe.getVideoTracks()[0].requestFrame === "function";
+  if (!manual) probe.getTracks().forEach(t => t.stop());
+  const stream = manual ? probe : S.canvas.captureStream(FPS), track = stream.getVideoTracks()[0], rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 12e6 }), parts = [];
   rec.ondataavailable = e => { if (e.data.size) parts.push(e.data); };
+  let recErr = null; rec.onerror = e => { recErr = e.error || new Error("recording failed"); };
   const done = new Promise(res => rec.onstop = res); rec.start();
   const t0 = performance.now();
   for (let i = 0; i < FRAMES; i++) {
-    S.draw(i); track.requestFrame ? track.requestFrame() : null; onProgress(i / FRAMES);
+    S.draw(i); if (manual) track.requestFrame(); onProgress(i / FRAMES);
     const wait = t0 + (i + 1) * 1000 / FPS - performance.now(); await new Promise(res => setTimeout(res, Math.max(0, wait)));
   }
-  rec.stop(); await done;
+  rec.stop(); await done; stream.getTracks().forEach(t => t.stop()); if (recErr) throw recErr;
+  if (!parts.length) throw new Error("the recording came out empty");
   const type = mime.split(";")[0];
   return { bytes: new Uint8Array(await new Blob(parts, { type }).arrayBuffer()), ext: type === "video/mp4" ? "mp4" : "webm", mime: type };
 }
 
 // glbBytes: the finished bag model (with the new sticker). Returns { bytes, ext, mime }.
-export async function turnVideo(glbBytes, onProgress = () => { }) {
-  const S = await scene(glbBytes);
-  try { const cfg = await pickCodec(); return cfg ? await viaWebCodecs(S, cfg, onProgress) : await viaRecorder(S, onProgress); }
+export async function turnVideo(glbBytes, onProgress = () => { }, look = LOOK) {
+  const S = await scene(glbBytes, look);
+  try {
+    const cfg = await pickCodec();
+    if (cfg) { try { return await viaWebCodecs(S, cfg, onProgress); } catch (e) { console.warn("WebCodecs failed, recording instead", e); } }
+    return await viaRecorder(S, onProgress);
+  }
   finally { S.dispose(); }
+}
+
+// for the checks in tests: PNG stills of chosen frames
+export async function stills(glbBytes, frames, look = LOOK) {
+  const S = await scene(glbBytes, look), out = [];
+  try { for (const i of frames) { S.draw(i); out.push(await new Promise(res => S.canvas.toBlob(res, "image/png"))); } } finally { S.dispose(); }
+  return out;
 }

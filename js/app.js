@@ -90,7 +90,7 @@ async function make() {
   if (!ctrl || !cname) { status("Type the control number and the coffee name first."); return; }
   // everything this run uses is read once here; the page is locked until it ends
   const snap = { pdf: S.pdf, rgb: S.rgb, w: S.w, h: S.h, kind: S.kind, size: S.size, sides: S.sides };
-  S.busy = true; $("make").disabled = true; $("ok").checked = false; S.out = null; setStep(3); $("s1").inert = $("s2").inert = true; $("s1").classList.add("off"); $("s2").classList.add("off");
+  S.busy = true; $("make").disabled = true; $("ok").checked = false; S.out = null; resetVid(); revokeURLs(); setStep(3); $("s1").inert = $("s2").inert = true; $("s1").classList.add("off"); $("s2").classList.add("off");
   const k = key(snap.size, snap.sides), base = `data/${k}/`, t0 = performance.now();
   try {
     const meta = await (await fetch(base + "meta.json")).json(), tags = Object.keys(meta.views);
@@ -107,7 +107,7 @@ async function make() {
         E.rebuildView(D, tex, meta, studio, bag); studioPNG = await E.encodePNG(studio, icc); bagPNG = await E.encodePNG(bag, icc);
         if (S.test) S.test[tag] = { studio, bag };
       }
-      files.push({ name: `${N.folder}/${N.shots[tag]}`, bytes: studioPNG }); previews[tag] = URL.createObjectURL(new Blob([studioPNG], { type: "image/png" }));
+      files.push({ name: `${N.folder}/${N.shots[tag]}`, bytes: studioPNG }); previews[tag] = URL.createObjectURL(new Blob([studioPNG], { type: "image/png" })); liveURLs.push(previews[tag]);
       if (tag === "front") files.push({ name: `${N.folder}/${N.cutout}`, bytes: bagPNG });
     }
     files.push({ name: `${N.folder}/${N.shadow}`, bytes: await fetchBytes(base + "shadow_front.png", "shadow") });
@@ -116,7 +116,7 @@ async function make() {
       status("Building the 3D model");
       const ft = E.frontTexture(await E.decodePNG(await fetchBytes(base + "front_tex.png", "texture")), tex, meta);
       const glb = E.swapGLBImage(await fetchBytes(base + "base.glb", "3D model"), "99_front", await E.encodePNG(ft));
-      glbBytes = glb; files.push({ name: `${N.folder}/${N.glb}`, bytes: glb }); glbURL = URL.createObjectURL(new Blob([glb], { type: "model/gltf-binary" }));
+      glbBytes = glb; files.push({ name: `${N.folder}/${N.glb}`, bytes: glb }); glbURL = URL.createObjectURL(new Blob([glb], { type: "model/gltf-binary" })); liveURLs.push(glbURL);
     }
     files.push({ name: `${N.folder}/${N.pdf}`, bytes: snap.pdf.bytes });
     files.push({ name: `${N.folder}/${N.stickerPng}`, bytes: await E.encodePNG({ w: snap.w, h: snap.h, ch: 3, data: snap.rgb }, icc) });   // the sticker as a 600 dpi image
@@ -144,6 +144,7 @@ async function showSpin(url) {
   } catch (e) { $("spin").innerHTML = ""; }
 }
 // ---------- turn video: made in the browser after Make, saved on its own and inside the zip
+let liveURLs = []; function revokeURLs() { for (const u of liveURLs) URL.revokeObjectURL(u); liveURLs = []; }
 function resetVid() { S.vidTok++; S.vid = null; $("vidbox").hidden = true; $("viddl").disabled = true; $("vidstatus").textContent = ""; }
 function startVid(glb, N, out) {
   const tok = ++S.vidTok; $("vidbox").hidden = false; $("viddl").disabled = true; $("vidstatus").textContent = "Making the turn video...";

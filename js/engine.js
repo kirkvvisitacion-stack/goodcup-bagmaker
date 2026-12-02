@@ -167,7 +167,7 @@ export function names(ctrl, name, size, stickerKind) {
   const base = `${ctrl} ${name} ${size}`, folder = `${ctrl} ${name} - ${size}`;
   return { folder, base, shots: { front: `01 ${base} - Front.png`, hero: `02 ${base} - Angled.png`, angle45: `03 ${base} - 45 Degrees.png`, back: `04 ${base} - Back.png` },
     glb: `06 Extras/${base} - 3D Model.glb`, cutout: `06 Extras/${base} - Cutout Front (no shadow).png`, shadow: `06 Extras/${base} - Shadow Only Front.png`,
-    pdf: `07 ${base} - Sticker ${stickerKind}.pdf` };
+    pdf: `07 ${base} - Sticker ${stickerKind}.pdf`, stickerPng: `08 ${base} - Sticker ${stickerKind}.png`, video: `05 ${base} - Turn Video` };
 }
 
 // ---------- read the sticker's control number, name and line from the PDF title or file name (Canva export names)

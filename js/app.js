@@ -1,4 +1,5 @@
 import * as E from "./engine.js";
+import { turnVideo } from "./turn.js";
 import * as pdfjs from "../vendor/pdfjs/pdf.min.mjs";
 pdfjs.GlobalWorkerOptions.workerSrc = new URL("../vendor/pdfjs/pdf.worker.min.mjs", import.meta.url).href;
 
@@ -7,13 +8,13 @@ const SIZE_LABEL = { 200: "200g", 500: "500g", 1000: "1kg", 100: "100g", 50: "50
 const KIND_FOR = { 200: "3x3", 100: "3x3", 50: "3x3", 500: "4x3", 1000: "4x3" };
 const RARE = size => size === 100 || size === 50;
 const VIEW_LABEL = { front: "Front", hero: "Angled", angle45: "45 Degrees", back: "Back" };
-const S = { pdf: null, rgb: null, w: 0, h: 0, kind: null, title: null, size: null, sides: null, out: null, keys: [], busy: false, guessed: false, weight: null };
+const S = { vid: null, vidTok: 0, pdf: null, rgb: null, w: 0, h: 0, kind: null, title: null, size: null, sides: null, out: null, keys: [], busy: false, guessed: false, weight: null };
 window.BM = S;
 
 function key(size, sides) { return RARE(size) ? `${size}_black` : `${size}_${sides}`; }
 function setStep(n) { for (let i = 1; i <= 5; i++) { const el = $("s" + i), off = i > n; el.classList.toggle("off", off); el.inert = off; } }
 // any change to the sticker, names or bag after a Make clears the result, so the zip always matches what is on screen
-function clearOut() { if (!S.out) return; S.out = null; $("ok").checked = false; $("front").removeAttribute("src"); $("views").innerHTML = ""; $("spin").innerHTML = ""; $("msg").value = ""; status("Changed since the last Make. Press Make the bag again.", 0); }
+function clearOut() { if (!S.out) return; S.out = null; resetVid(); $("ok").checked = false; $("front").removeAttribute("src"); $("views").innerHTML = ""; $("spin").innerHTML = ""; $("msg").value = ""; status("Changed since the last Make. Press Make the bag again.", 0); }
 function note(el, kind, html) { $(el).innerHTML = html ? `<div class="note ${kind}">${html}</div>` : ""; }
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 let progTotal = 0, progDone = 0;
@@ -110,14 +111,15 @@ async function make() {
       if (tag === "front") files.push({ name: `${N.folder}/${N.cutout}`, bytes: bagPNG });
     }
     files.push({ name: `${N.folder}/${N.shadow}`, bytes: await fetchBytes(base + "shadow_front.png", "shadow") });
-    let glbURL = null;
+    let glbURL = null, glbBytes = null;
     if (meta.glb && meta.front_tex) {
       status("Building the 3D model");
       const ft = E.frontTexture(await E.decodePNG(await fetchBytes(base + "front_tex.png", "texture")), tex, meta);
       const glb = E.swapGLBImage(await fetchBytes(base + "base.glb", "3D model"), "99_front", await E.encodePNG(ft));
-      files.push({ name: `${N.folder}/${N.glb}`, bytes: glb }); glbURL = URL.createObjectURL(new Blob([glb], { type: "model/gltf-binary" }));
+      glbBytes = glb; files.push({ name: `${N.folder}/${N.glb}`, bytes: glb }); glbURL = URL.createObjectURL(new Blob([glb], { type: "model/gltf-binary" }));
     }
     files.push({ name: `${N.folder}/${N.pdf}`, bytes: snap.pdf.bytes });
+    files.push({ name: `${N.folder}/${N.stickerPng}`, bytes: await E.encodePNG({ w: snap.w, h: snap.h, ch: 3, data: snap.rgb }, icc) });   // the sticker as a 600 dpi image
     files.sort((a, b) => a.name.localeCompare(b.name));
     if (S.pdf !== snap.pdf) throw new Error("the sticker changed during Make");
     S.out = { files, folder: N.folder, base: N.base };
@@ -128,6 +130,7 @@ async function make() {
     status(`Done in ${((performance.now() - t0) / 1000).toFixed(0)} s. Check the front against the sticker below.`, 1);
     setStep(4); $("s4").scrollIntoView({ behavior: "smooth", block: "start" });
     S.busy = false; $("s1").inert = $("s2").inert = false; $("s1").classList.remove("off"); $("s2").classList.remove("off");
+    if (glbBytes) startVid(glbBytes, N, S.out);
   } catch (e) { console.error(e); S.busy = false; S.out = null; setStep(3); status("Something went wrong: " + e.message + ". Reload the page and try again; if it repeats, post a screenshot in the team chat."); }
   S.busy = false; $("make").disabled = false;
 }
@@ -140,10 +143,31 @@ async function showSpin(url) {
     $("spin").innerHTML = `<model-viewer src="${url}" camera-controls auto-rotate auto-rotate-delay="0" rotation-per-second="24deg" shadow-intensity="0.6" exposure="1" environment-image="neutral" alt="The bag in 3D, drag to turn it"></model-viewer>`;
   } catch (e) { $("spin").innerHTML = ""; }
 }
+// ---------- turn video: made in the browser after Make, saved on its own and inside the zip
+function resetVid() { S.vidTok++; S.vid = null; $("vidbox").hidden = true; $("viddl").disabled = true; $("vidstatus").textContent = ""; }
+function startVid(glb, N, out) {
+  const tok = ++S.vidTok; $("vidbox").hidden = false; $("viddl").disabled = true; $("vidstatus").textContent = "Making the turn video...";
+  const p = turnVideo(glb, f => { if (tok === S.vidTok) $("vidstatus").textContent = `Making the turn video ${Math.round(f * 100)}%`; })
+    .then(v => {
+      if (tok !== S.vidTok || S.out !== out) return null;
+      const file = { name: `${N.folder}/${N.video}.${v.ext}`, bytes: v.bytes, mime: v.mime };
+      out.files.push(file); out.files.sort((a, b) => a.name.localeCompare(b.name));
+      S.vid = { state: "done", file }; $("viddl").disabled = false;
+      $("vidstatus").textContent = `Turn video ready (${(v.bytes.length / 1e6).toFixed(1)} MB, ${v.ext.toUpperCase()}). It is also in the zip.`;
+      return file;
+    })
+    .catch(e => { console.error(e); if (tok === S.vidTok) { S.vid = { state: "failed" }; $("vidstatus").textContent = "The turn video could not be made in this browser (" + e.message + "). Try Chrome. The zip still has everything else."; } return null; });
+  S.vid = { state: "busy", p };
+}
+$("viddl").onclick = () => { if (!S.vid || !S.vid.file) return; const f = S.vid.file, a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([f.bytes], { type: f.mime })); a.download = f.name.split("/").pop(); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
+
 // ---------- 4 check, 5 save
 $("ok").onchange = () => setStep($("ok").checked && S.out ? 5 : S.out ? 4 : 3);
-$("dl").onclick = () => {
-  if (!S.out || !$("ok").checked) return; const a = document.createElement("a"); a.href = URL.createObjectURL(E.zip(S.out.files)); a.download = S.out.folder + ".zip"; a.click();
+$("dl").onclick = async () => {
+  if (!S.out || !$("ok").checked) return;
+  if (S.vid && S.vid.state === "busy") { const out = S.out, t = $("dl").textContent; $("dl").disabled = true; $("dl").textContent = "Finishing the turn video..."; await S.vid.p; $("dl").disabled = false; $("dl").textContent = t; if (S.out !== out) return; }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(E.zip(S.out.files)); a.download = S.out.folder + ".zip"; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 };
 $("copy").onclick = async () => { try { await navigator.clipboard.writeText($("msg").value); $("copy").textContent = "Copied"; setTimeout(() => $("copy").textContent = "Copy message", 1500); } catch { $("msg").select(); } };

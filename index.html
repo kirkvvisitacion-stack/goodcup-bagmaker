@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
 <title>Coffee Bag Maker</title>
+<script type="importmap">{"imports":{"three":"./vendor/three/three.module.js"}}</script>
 <style>
 :root{
   --bg:#F5F4F1; --card:#FFFFFF; --ink:#1C1B19; --ink2:#6B6862; --line:#E6E3DD; --soft:#F2F0EC;
@@ -94,7 +95,7 @@ details.guide li{margin:8px 0}
         <li><b>Drop it in step 1.</b> Check the control number and coffee name. They become the file names.</li>
         <li><b>Check the sides.</b> Yellow for Philippine coffees, white for seasonal, brown for all-year-round, black for Rare. Then press Make the bag.</li>
         <li><b>Read every word.</b> Compare the bag front with your sticker. Tick the box only when they match.</li>
-        <li><b>Save it.</b> Download the folder, then upload it to the NAS Drive folder with the next number.</li>
+        <li><b>Save it.</b> Download the folder, then upload the folder, as it is, into the inbox folder on the NAS Drive.</li>
       </ol>
     </details>
     
@@ -107,6 +108,7 @@ details.guide li{margin:8px 0}
           <b>Drop your new sticker here</b><br><span class="hint">or click to choose it. Use the print PDF from Canva, 3x3 or 4x3. It goes on the bag.</span>
           <input type="file" id="file" accept="application/pdf,.pdf" hidden>
         </label>
+        <div id="droperr"></div>
         <div id="stk" hidden>
           <div class="sticker">
             <img id="stkimg" alt="Sticker preview">
@@ -158,7 +160,7 @@ details.guide li{margin:8px 0}
         </div>
         <div class="views" id="views"></div>
         <div id="spin"></div>
-        <div id="vidbox" hidden><div class="row" style="margin-top:10px"><button class="btn ghost" id="viddl" disabled>Download the turn video (.mp4)</button></div><div class="status" id="vidstatus"></div></div>
+        <div id="vidbox" hidden><div class="row" style="margin-top:10px"><button class="btn ghost" id="viddl" disabled>Download the turn video</button></div><div class="status" id="vidstatus"></div></div>
         <label class="confirm"><input type="checkbox" id="ok"><span>I read every word on the bag against the sticker, and they match.</span></label>
       </div>
     </section>
@@ -167,10 +169,10 @@ details.guide li{margin:8px 0}
       <div>
         <h2>Save to the NAS</h2>
         <button class="btn" id="dl">Download the folder (.zip)</button>
+        <div class="status" id="dlstatus"></div>
         <ol class="how">
           <li>Unzip it. You get one folder named after the coffee: the 4 bag photos, the turn video, the 3D model, and the sticker as PDF and PNG.</li>
-          <li>Look at the folder numbers in the NAS folder below and give yours the next number after the latest one.</li>
-          <li>Please upload that folder to the NAS Drive folder here:</li>
+          <li>Upload that folder, as it is, into the inbox folder here. Do not rename it. The team message below carries the same path.</li>
         </ol>
         <div class="path">01 New Bags - Studio Look Library / 18 New Sticker Bags - Inbox / 2 Finished bags (pick up here)</div>
         <p style="margin:10px 0 0"><a class="btn ghost" id="nas" href="https://goodcup.aar3.ug.link" target="_blank" rel="noopener">Open the NAS Drive</a></p>

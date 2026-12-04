@@ -143,7 +143,7 @@ export function swapGLBImage(glb, name, png) {
 // ---------- zip (stored, UTF-8 names): PNG, GLB and PDF are already compressed
 export function zip(files) {
   const enc = new TextEncoder(), local = [], central = []; let off = 0;
-  const dosT = (12 << 11), dosD = ((2026 - 1980) << 9) | (11 << 5) | 19;
+  const now = new Date(), dosT = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1), dosD = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();   // real time of this download
   for (const f of files) {
     const nm = enc.encode(f.name), crc = (crc32(f.bytes) ^ 0xffffffff) >>> 0, h = new Uint8Array(30), v = new DataView(h.buffer);
     v.setUint32(0, 0x04034b50, true); v.setUint16(4, 20, true); v.setUint16(6, 0x0800, true); v.setUint16(8, 0, true); v.setUint16(10, dosT, true); v.setUint16(12, dosD, true);
@@ -174,8 +174,12 @@ export function names(ctrl, name, size, stickerKind) {
 export function parseTitle(s) {
   // Canva export names, also after a browser adds " (1)" or "-1" to a second download
   s = (s || "").replace(/\.pdf$/i, "").replace(/\s*\(\d+\)$/, "").replace(/(-[34]x3)-\d$/i, "$1").trim();
-  const m = s.match(/^(\d{2}[-/]\d{2,3}|\d{2})\s*_\s*(.+?)\s*_\s*([A-Za-z]+)(?:-(\d+g))?-([34]x3)$/i);
+  const m = s.match(/^(\d{2}[-/]\d{2,3}|\d{2})\s*_\s*(.+?)\s*_\s*([A-Za-z]+)(?:-(\d+(?:g|kg)))?-([34]x3)$/i);
   if (!m) return null;
-  const code = m[3], uc = code.toUpperCase(), line = /AYR$/.test(uc) ? "ayr" : uc === "PH" ? "ph" : uc === "RARE" ? "rare" : "seasonal";
-  return { ctrl: m[1].replace("/", "-"), name: m[2].replace(/-/g, " ").replace(/\s+/g, " ").trim(), code, line, weight: m[4] || null, kind: m[5].toLowerCase() };
+  // known line codes only: AYR (brown), PH (yellow), RARE (black), SEASONAL or a region name such as Africa, SAmerica, CAmerica (white). Any other code is "unknown" and the page asks the teammate to check the sides.
+  const code = m[3], uc = code.toUpperCase(), line = /AYR$/.test(uc) ? "ayr" : uc === "PH" ? "ph" : uc === "RARE" ? "rare" : /^(SEASONAL|AFRICA|ASIA|SAMERICA|CAMERICA|NAMERICA|AMERICA|AMERICAS|OCEANIA)$/.test(uc) ? "seasonal" : "unknown";
+  // weight token (500g, 1kg, 1000g, 200g, 100g, 50g) is normalised to the labels the page uses
+  let weight = m[4] ? m[4].toLowerCase() : null;
+  if (weight) { const n = parseInt(weight, 10), kg = weight.endsWith("kg"), g = kg ? n * 1000 : n; weight = g === 1000 ? "1kg" : g + "g"; }
+  return { ctrl: m[1].replace("/", "-"), name: m[2].replace(/-/g, " ").replace(/\s+/g, " ").trim(), code, line, weight, kind: m[5].toLowerCase() };
 }
